@@ -1,0 +1,58 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Python: discover tests", "type": "process", "command": "C:/Python314/python.exe",
+      "args": ["-m", "unittest", "discover", "-v", "-s", "${workspaceFolder}/test","test", "-p", "*test.py"],
+      "options": { "cwd": "${workspaceFolder}" }, "group": "test", "problemMatcher": [],
+      "osx": { "command": "/usr/local/bin/python3" }
+    },
+    {
+      "label": "Java: prepare JUnit", "type": "process", "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/tools/java.ps1", "-Action", "prepare"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "osx": { "command": "/bin/bash", "args": ["${workspaceFolder}/tools/java.sh", "prepare"] }, "problemMatcher": []
+    },
+    {
+      "label": "Java: build", "type": "process", "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/tools/java.ps1", "-Action", "build"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "osx": { "command": "/bin/bash", "args": ["${workspaceFolder}/tools/java.sh", "build"] }, "group": "build", "problemMatcher": "$javac"
+    },
+    {
+      "label": "Java: discover tests", "type": "process", "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/tools/java.ps1", "-Action", "test"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "osx": { "command": "/bin/bash", "args": ["${workspaceFolder}/tools/java.sh", "test"] }, "group": "test", "problemMatcher": "$javac"
+    },
+    {
+      "label": "C++: configure", "type": "cmake", "command": "configure", "preset": "cpp", "problemMatcher": []
+    },
+    {
+      "label": "C++: build", "type": "cmake", "command": "build", "preset": "cpp-debug", "group": "build",
+      "dependsOn": "C++: configure", "problemMatcher": []
+    },
+    {
+      "label": "C++: discover tests", "type": "process", "command": "ctest",
+      "args": ["--preset", "cpp-debug"], "options": { "cwd": "${workspaceFolder}" },
+      "dependsOn": "C++: build", "group": "test", "problemMatcher": []
+    },
+    // macOS: "cmake"-type tasks ignore osx overrides, so the mac presets get their own process tasks
+    {
+      "label": "C++: configure (macOS)", "type": "process", "command": "cmake",
+      "args": ["--preset", "cpp-mac"], "options": { "cwd": "${workspaceFolder}" }, "problemMatcher": []
+    },
+    // configure only when the build dir is missing; after that ninja re-runs cmake itself when
+    // CMakeLists/presets change or test/*_test.cpp files are added (CONFIGURE_DEPENDS)
+    {
+      "label": "C++: build (macOS)", "type": "shell",
+      "command": "[ -f _build/cpp-mac/build.ninja ] || cmake --preset cpp-mac && cmake --build --preset cpp-mac-debug",
+      "options": { "cwd": "${workspaceFolder}" }, "group": "build", "problemMatcher": []
+    },
+    {
+      "label": "C++: discover tests (macOS)", "type": "process", "command": "ctest",
+      "args": ["--preset", "cpp-mac-debug"], "options": { "cwd": "${workspaceFolder}" },
+      "dependsOn": "C++: build (macOS)", "group": "test", "problemMatcher": []
+    }
+  ]
+}

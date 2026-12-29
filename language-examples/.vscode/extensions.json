@@ -1,0 +1,8 @@
+{
+  "recommendations": [
+    "ms-python.python", "ms-python.vscode-pylance",
+    "redhat.java", "vscjava.vscode-java-debug", "vscjava.vscode-java-test", "vscjava.vscode-java-dependency",
+    "ms-vscode.cmake-tools", "llvm-vs-code-extensions.vscode-clangd",
+    "matepek.vscode-catch2-test-adapter"
+  ]
+}

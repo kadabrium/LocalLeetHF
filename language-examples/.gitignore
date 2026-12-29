@@ -1,0 +1,6 @@
+_build/
+lib/java/*.jar
+lib/java/*.sha256
+__pycache__/
+*.py[cod]
+.venv/

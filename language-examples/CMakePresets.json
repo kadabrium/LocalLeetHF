@@ -1,0 +1,58 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "cpp",
+      "displayName": "C++ / MSVC x64 / Ninja",
+      "description": "Run in a VS developer terminal; VS Code CMake Tools initializes that environment automatically.",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "generator": "Ninja Multi-Config",
+      "binaryDir": "${sourceDir}/_build/cpp",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_MAKE_PROGRAM": "C:/Users/AXELROD/AppData/Roaming/Python/Python314/Scripts/ninja.exe",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "cpp-vs",
+      "displayName": "C++ / Visual Studio 2026 fallback",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "generator": "Visual Studio 18 2026",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/_build/cpp-vs"
+    },
+    {
+      "name": "cpp-mac",
+      "displayName": "C++ / Apple Clang / Ninja",
+      "description": "macOS: Xcode command-line tools clang++; cmake and ninja on PATH. Separate binaryDir from the Windows build on the shared drive.",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+      "generator": "Ninja Multi-Config",
+      "binaryDir": "${sourceDir}/_build/cpp-mac",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "/usr/bin/clang++",
+        "LLHF_GTEST_SOURCE_DIR": "/Volumes/BOOTCAMP/CCppLib/googletest",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "cpp-debug", "configurePreset": "cpp", "configuration": "Debug" },
+    { "name": "cpp-vs-debug", "configurePreset": "cpp-vs", "configuration": "Debug" },
+    { "name": "cpp-mac-debug", "configurePreset": "cpp-mac", "configuration": "Debug" }
+  ],
+  "testPresets": [
+    {
+      "name": "cpp-debug", "configurePreset": "cpp", "configuration": "Debug",
+      "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "ignore" }
+    },
+    {
+      "name": "cpp-vs-debug", "configurePreset": "cpp-vs", "configuration": "Debug",
+      "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "ignore" }
+    },
+    {
+      "name": "cpp-mac-debug", "configurePreset": "cpp-mac", "configuration": "Debug",
+      "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "ignore" }
+    }
+  ]
+}

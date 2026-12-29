@@ -1,0 +1,75 @@
+{
+  "name": "llhf",
+  "publisher": "local",
+  "version": "0.0.1",
+  "displayName": "LocalLeetHF",
+  "description": "Generate and run local Python, Java and C++ tests for LeetCode solutions.",
+  "categories": [
+    "Testing"
+  ],
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "main": "./dist/extension.cjs",
+  "type": "module",
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "LLHF executes compilers, local test commands and workspace code."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "LLHF needs a filesystem and local development tools."
+    }
+  },
+  "files": [
+    "dist/extension.cjs",
+    "templates/LLHF-inc/**/*.py",
+    "templates/LLHF-inc/**/*.java",
+    "templates/LLHF-inc/**/*.h",
+    "templates/build/CMakeLists.txt",
+    "README.md",
+    "CHANGELOG.md",
+    "ThirdPartyNotices.txt"
+  ],
+  "scripts": {
+    "build": "esbuild LLHFExtUI.cjs --bundle --platform=node --format=cjs --target=node20 --main-fields=module,main --external:vscode --outfile=dist/extension.cjs",
+    "vscode:prepublish": "npm run build",
+    "test": "npm run build && node --test tests/release.test.cjs",
+    "package:vsix": "vsce package --no-dependencies --allow-missing-repository --skip-license"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "LLHF.getTestByNumber",
+        "title": "LLHF: Generate test by question number"
+      },
+      {
+        "command": "LLHF.getTestByActiveFile",
+        "title": "LLHF: Generate test for active file"
+      },
+      {
+        "command": "LLHF.detectBuild",
+        "title": "LLHF: Detect build settings for supported languages"
+      },
+      {
+        "command": "LLHF.reloadInc",
+        "title": "LLHF: Add missing support files"
+      },
+      {
+        "command": "LLHF.runTestForActiveFile",
+        "title": "LLHF: Run test for active file"
+      }
+    ]
+  },
+  "dependencies": {
+    "jsonc-parser": "^3.3.1"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2"
+  }
+}

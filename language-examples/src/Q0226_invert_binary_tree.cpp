@@ -1,0 +1,13 @@
+#include <utility>
+#include <LLHFCpp/TreeNode.h>
+
+class Solution0226 {
+public:
+    TreeNode* invertTree(TreeNode* root) {
+        if (!root) return nullptr;
+        std::swap(root->left, root->right);
+        invertTree(root->left);
+        invertTree(root->right);
+        return root;
+    }
+};

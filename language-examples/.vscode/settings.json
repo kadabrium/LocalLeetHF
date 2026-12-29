@@ -1,0 +1,150 @@
+{
+  "LLHF": {
+    "downloadOptions": {
+      "maxDownloadSize": 268435456,
+      "maxRowSize": 8388608,
+      "timeoutLimit": 30000,
+      "retryLimit": 3
+    },
+    "testOptions": {
+      "defaultNumber": 8,
+      "defaultSelection": "FIRST"
+    },
+    "installPath": "/Volumes/BOOTCAMP/AJSArtefacts/LocalLeetHF",
+    "datasetPath": "/Volumes/BOOTCAMP/AJSArtefacts/LocalLeetHF/dataset",
+    "workspaceDataset": false,
+    "workspaceSubpaths": {
+      "inc": "LLHF-inc",
+      "src": "src",
+      "test": "test",
+      "build": "_build"
+    },
+    "py": {
+      "home": "/usr/local/bin/python3",
+      "perFileTestCmd": [
+        {
+          "cwd": ".",
+          "args": [
+            "/usr/local/bin/python3",
+            "-m",
+            "unittest",
+            "discover",
+            "-v",
+            "-s",
+            "test",
+            "-p",
+            "${qName}_test.py"
+          ]
+        }
+      ]
+    },
+    "java": {
+      "jdkHome": "/Library/Java/JavaVirtualMachines/jdk-25.jdk/Contents/Home",
+      "junitConsoleJar": "lib/java/junit-platform-console-standalone-1.13.4.jar",
+      "release": 17,
+      "classpath": [
+        "lib/java/junit-platform-console-standalone-1.13.4.jar"
+      ],
+      "outputPath": "_build/java",
+      "perFileTestCmd": [
+        {
+          "cwd": ".",
+          "args": [
+            "/Library/Java/JavaVirtualMachines/jdk-25.jdk/Contents/Home/bin/javac",
+            "--release",
+            "21",
+            "-encoding",
+            "UTF-8",
+            "-cp",
+            "lib/java/junit-platform-console-standalone-1.13.4.jar",
+            "-sourcepath",
+            "src:test:LLHF-inc",
+            "-d",
+            "_build/java",
+            "src/${qName}.java",
+            "test/${qName}_test.java"
+          ]
+        },
+        {
+          "cwd": ".",
+          "args": [
+            "/Library/Java/JavaVirtualMachines/jdk-25.jdk/Contents/Home/bin/java",
+            "-jar",
+            "lib/java/junit-platform-console-standalone-1.13.4.jar",
+            "execute",
+            "--class-path",
+            "_build/java:lib/java/junit-platform-console-standalone-1.13.4.jar",
+            "--select-class",
+            "${qName}_test",
+            "--include-engine",
+            "junit-jupiter",
+            "--fail-if-no-tests"
+          ]
+        }
+      ]
+    },
+    "cpp": {
+      "cmakePath": "/Library/Frameworks/Python.framework/Versions/3.14/bin/cmake",
+      "ctestPath": "/Library/Frameworks/Python.framework/Versions/3.14/bin/ctest",
+      "sourceDir": ".",
+      "configurePreset": "cpp-mac",
+      "buildPreset": "cpp-mac-debug",
+      "testPreset": "cpp-mac-debug",
+      "outputPath": "_build/cpp-mac",
+      "perFileTestCmd": [
+        {
+          "cwd": ".",
+          "args": [
+            "/Library/Frameworks/Python.framework/Versions/3.14/bin/cmake",
+            "--preset",
+            "cpp-mac"
+          ],
+          "onlyIfMissing": "_build/cpp-mac/CMakeCache.txt"
+        },
+        {
+          "cwd": ".",
+          "args": [
+            "/Library/Frameworks/Python.framework/Versions/3.14/bin/cmake",
+            "--build",
+            "--preset",
+            "cpp-mac-debug",
+            "--target",
+            "llhf_${qName}_test"
+          ]
+        },
+        {
+          "cwd": ".",
+          "args": [
+            "/Library/Frameworks/Python.framework/Versions/3.14/bin/ctest",
+            "--preset",
+            "cpp-mac-debug",
+            "-R",
+            "^llhf_${qName}_test\\."
+          ]
+        }
+      ]
+    }
+  },
+  "java.project.referencedLibraries": [
+    "${workspaceFolder}/lib/java/*.jar"
+  ],
+  "java.project.sourcePaths": [
+    "src",
+    "test",
+    "LLHF-inc"
+  ],
+  "python.analysis.extraPaths": [
+    "src",
+    "LLHF-inc",
+    "test"
+  ],
+  "python.testing.unittestEnabled": true,
+  "python.testing.unittestArgs": [
+    "-v",
+    "-s",
+    "${workspaceFolder}/test",
+    "-p",
+    "*test.py"
+  ],
+  "python.testing.pytestEnabled": false
+}

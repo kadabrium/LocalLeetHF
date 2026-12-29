@@ -1,0 +1,8 @@
+/node_modules/
+/dist/
+/dataset/
+/*.vsix
+**/__pycache__/
+/_archived
+/_agents-sandbox-tests_
+/.vscode
