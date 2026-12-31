@@ -10,6 +10,13 @@
   "engines": {
     "vscode": "^1.100.0"
   },
+  "dependencies": {
+    "jsonc-parser": "^3.3.1"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2"
+  },
   "main": "./dist/extension.cjs",
   "type": "module",
   "extensionKind": [
@@ -31,6 +38,7 @@
     "templates/LLHF-inc/**/*.java",
     "templates/LLHF-inc/**/*.h",
     "templates/build/CMakeLists.txt",
+    "templates/build/CMakePresets.json",
     "README.md",
     "CHANGELOG.md",
     "ThirdPartyNotices.txt"
@@ -38,7 +46,7 @@
   "scripts": {
     "build": "esbuild LLHFExtUI.cjs --bundle --platform=node --format=cjs --target=node20 --main-fields=module,main --external:vscode --outfile=dist/extension.cjs",
     "vscode:prepublish": "npm run build",
-    "test": "npm run build && node --test tests/release.test.cjs",
+    "test": "npm run build && node --test \"tests/*.test.cjs\"",
     "package:vsix": "vsce package --no-dependencies --allow-missing-repository --skip-license"
   },
   "contributes": {
@@ -63,13 +71,64 @@
         "command": "LLHF.runTestForActiveFile",
         "title": "LLHF: Run test for active file"
       }
-    ]
-  },
-  "dependencies": {
-    "jsonc-parser": "^3.3.1"
-  },
-  "devDependencies": {
-    "@vscode/vsce": "4.1.1",
-    "esbuild": "0.28.2"
+    ],
+    "configuration": {
+      "title": "LocalLeetHF",
+      "properties": {
+
+        "LLHF.datasetPath": {
+          "type": "string",
+          "default": "${context.globalStorageUri}/dataset",
+          "description": "Save path for raw test case data downloaded from HuggingFace",
+          "scope": "resource"
+        },
+
+        "LLHF.testOptions.defaultNumber": {
+          "type": "integer",
+          "default": 8,
+          "minimum": 1,
+          "description": "Default number of test cases to generate.",
+          "scope": "resource"
+        },
+        "LLHF.testOptions.defaultSelection": {
+          "type": "string",
+          "default": "FIRST",
+          "enum": ["FIRST", "RANDOM", "INCREMENTAL", "LAST"],
+          "description": "Strategy for selecting test cases.",
+          "scope": "resource"
+        },
+
+        "LLHF.workspaceSubpaths.src": {
+          "type": "string",
+          "default": "src",
+          "description": "Solution directory relative to the workspace root.",
+          "scope": "resource"
+        },
+        "LLHF.workspaceSubpaths.test": {
+          "type": "string",
+          "default": "test",
+          "description": "Test files directory relative to the workspace root",
+          "scope": "resource"
+        },
+        "LLHF.workspaceSubpaths.inc": {
+          "type": "string",
+          "default": "LLHF-inc",
+          "description": "Utility libraries required for test running",
+          "scope": "resource"
+        },
+        "LLHF.workspaceSubpaths.build": {
+          "type": "string",
+          "default": "_build",
+          "description": "Output folder for test executables for compiled languages",
+          "scope": "resource"
+        },
+
+        "LLHF.cpp.msvcDeveloperEnv": {
+          "scope": "machine-overridable"
+        }
+
+        
+      }
+    }
   }
 }

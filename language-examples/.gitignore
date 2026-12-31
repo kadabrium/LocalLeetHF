@@ -4,3 +4,5 @@ lib/java/*.sha256
 __pycache__/
 *.py[cod]
 .venv/
+*.ps1
+*.sh

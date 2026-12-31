@@ -1,13 +1,13 @@
 # LocalLeetHF build and test setup
 
-## 1. Design for a new VS Code workspace
+## 1. Build setup for a new VS Code workspace
 
-Start with an empty folder and the SDK and test library for each language you want to use. Set up one language at a time. The goal is to run the **same saved tests** in two ways.
+Start with an empty folder and the SDK and test library for each language you want to use. Set up one language at a time. The goal is to run the generated tests in two ways:
 
 | Entry point | Who runs the tests | What must work |
 |---|---|---|
-| LLHF commands | LLHF invokes the interpreter, compiler or test runner from the workspace. | Run the test file paired with the active solution or test. Run All should build and run every generated suite in the configured languages. |
-| Run buttons in the editor | The language's test extension discovers cases and associates them with source locations. | Open the generated **test** file and run a single case from the gutter or an available CodeLens. The same case should appear in Testing. |
+| LLHF commands | LLHF invokes the interpreter, compiler and/or test runner with a VS Code command. | Run the test file paired with the active solution or test. Run All should build and run every generated suite in the configured languages. |
+| Inlay run buttons in the editor | The language's test extension discovers cases and associates them with source locations. | Open the generated **test** file and run a single case from the gutter or an available CodeLens. The same case should appear in Testing. |
 
 The user owns the SDKs, libraries, build files, presets and tasks. LLHF should supply its support code, generate test files, detect the existing setup and save runnable commands. It should offer any changes to editor paths separately. A terminal command or VS Code task can check the build independently. Neither registers tests with VS Code.
 
@@ -58,19 +58,19 @@ Generated files are importable modules containing `unittest.TestCase` subclasses
 
 #### Java — unmanaged project with JUnit Jupiter
 
-1. Enable Language Support for Java, Debugger for Java and [Test Runner for Java](https://code.visualstudio.com/docs/java/java-testing). Use **Java: Configure Java Runtime** to select a full JDK 21 or newer for the project. Verify `java -version` and `javac -version`. The language server may need a newer JDK of its own. Check the JDK in LLHF's detection log since it checks `java.jdt.ls.java.home` before the default `java.configuration.runtimes` entry, `JAVA_HOME` and system tools.
+1. Enable Language Support for Java, Debugger for Java and [Test Runner for Java](https://code.visualstudio.com/docs/java/java-testing). Use **Java: Configure Java Runtime** to select a full JDK 21 or newer for the project. Verify `java -version` and `javac -version`. The language server may need a newer JDK of its own. LLHF checks the default `java.configuration.runtimes` entry first, followed by `java.jdt.ls.java.home`, `JAVA_HOME` and system tools. It uses the selected JDK’s major version for `--release`.
 2. For manual setup, copy `LLHFJava/`. Keep `package LLHFJava;` on helpers. Leave solutions and tests in the unnamed package. Use a package-private solution class. The test class and filename must match exactly, e.g. `Q0019_remove_nth_from_end_test` in `Q0019_remove_nth_from_end_test.java`. Use Jupiter `@Test` methods.
 3. Point `java.project.referencedLibraries` at the **existing JUnit Platform Console Standalone JAR** using its exact absolute path. Alternatively place one versioned copy under `lib/java/` and use the settings below. The versioned filename lets LLHF identify the launcher. Add any other required JARs to the same list. Wait for Java project import to finish.
 
 ```json
 {
   "java.project.sourcePaths": ["src", "test", "LLHF-inc"],
-  "java.project.referencedLibraries": ["lib/java/junit-platform-console-standalone-*.jar"],
+  "java.project.referencedLibraries": ["lib/java/*.jar"],
   "java.project.outputPath": "_build/java-ide"
 }
 ```
 
-For a direct check, replace `JAR` with the actual JAR path and `QNNNN_short_title` with the stem. Use `;` instead of `:` between paths on Windows. Include any additional dependencies on both classpaths.
+For a direct check, change `21` to the detected JDK major version and replace `JAR` with the actual JAR path and `QNNNN_short_title` with the stem. Use `;` instead of `:` between paths on Windows. Include any additional dependencies on both classpaths.
 
 ```sh
 javac --release 21 -encoding UTF-8 -cp "JAR" -sourcepath "src:test:LLHF-inc" -d _build/java src/QNNNN_short_title.java test/QNNNN_short_title_test.java
@@ -84,26 +84,8 @@ In the launcher command replace `--select-class QNNNN_short_title_test` with `--
 #### C++ — CMake, GoogleTest and TestMate
 
 1. Enable CMake Tools and C++ TestMate (`matepek.vscode-catch2-test-adapter`). For manual setup, copy `LLHFCpp/`. Verify `cmake --version`, `ctest --version`, `ninja --version` and a C++20 compiler. The [version 6 presets](https://cmake.org/cmake/help/latest/manual/cmake-presets.7.html) below need CMake 3.25 or later. If the tools are outside PATH, set `cmake.cmakePath` and `cmake.ctestPath` in User settings, use absolute executable paths in tasks and terminal commands, and set `CMAKE_MAKE_PROGRAM` to Ninja's path in the preset.
-2. Run **LLHF: Add missing support files** again and select **CMakeLists.txt for GoogleTest**, or copy the [CMake starter](../templates/build/CMakeLists.txt) to the workspace root. Existing projects can adopt the target conventions below. In the configure preset's `cacheVariables`, set **one** of `LLHF_GTEST_SOURCE_DIR` (GoogleTest source checkout containing its top-level `CMakeLists.txt`) or `GTest_DIR` (installed package directory containing `GTestConfig.cmake`). Use binaries compatible with the selected compiler, architecture and runtime.
-3. Save this minimal `CMakePresets.json`. Select the compiler via the environment or set `CMAKE_CXX_COMPILER` in `cacheVariables`. For MSVC, set it to `cl`, run terminal commands in an x64 developer shell, and set `msvcDeveloperEnv` inside `LLHF.cpp` to the absolute path of `vcvars64.bat` before detection. LLHF needs its own developer environment when calling Ninja.
-
-```json
-{
-  "version": 6,
-  "configurePresets": [{
-    "name": "local", "generator": "Ninja Multi-Config",
-    "binaryDir": "${sourceDir}/_build/cpp",
-    "cacheVariables": { "CMAKE_EXPORT_COMPILE_COMMANDS": "ON" }
-  }],
-  "buildPresets": [{
-    "name": "local-debug", "configurePreset": "local", "configuration": "Debug"
-  }],
-  "testPresets": [{
-    "name": "local-debug", "configurePreset": "local", "configuration": "Debug",
-    "execution": { "noTestsAction": "error" }, "output": { "outputOnFailure": true }
-  }]
-}
-```
+2. Run **LLHF: Add missing support files** again and select **CMake starter files for GoogleTest**, or copy [CMakeLists.txt](templates/build/CMakeLists.txt) and [CMakePresets.json](templates/build/CMakePresets.json) to the workspace root. The command preserves each existing file. Existing projects can adopt the target conventions below. In the configure preset's `cacheVariables`, set **one** of `LLHF_GTEST_SOURCE_DIR` (GoogleTest source checkout containing its top-level `CMakeLists.txt`) or `GTest_DIR` (installed package directory containing `GTestConfig.cmake`). Use binaries compatible with the selected compiler, architecture and runtime.
+3. Edit [CMakePresets.json](templates/build/CMakePresets.json) in the workspace. The starter uses Ninja Multi-Config with configure preset `local` and build and test presets `local-debug`. Select the compiler via the environment or set `CMAKE_CXX_COMPILER` in `cacheVariables`. For MSVC, set it to `cl`, run terminal commands in an x64 developer shell, and set `msvcDeveloperEnv` inside `LLHF.cpp` to the absolute path of `vcvars64.bat` before detection.
 
 The supplied project creates one executable per `test/*_test.cpp`. Each test includes `../src/<stem>.cpp`, so compile only the test translation unit, add `LLHF-inc` as an include root and link `GTest::gtest_main`. Keep the target name `llhf_<stem>_test` and the [GoogleTest discovery](https://cmake.org/cmake/help/latest/module/GoogleTest.html) prefix `llhf_<stem>_test.` including the final dot. LLHF uses both to select one problem.
 
@@ -143,9 +125,25 @@ ctest --preset local-debug -N
 ctest --preset local-debug
 ```
 
+#### Adding third-party libraries
+
+Keep dependencies in the environment or project used by both runners. LLHF saves concrete commands at detection time. Editing a saved metadata field such as `LLHF.java.classpath` alone leaves the command arguments unchanged.
+
+**Python.** Run `.venv/bin/python -m pip install sortedcontainers` on macOS or Linux, or `.venv\Scripts\python.exe -m pip install sortedcontainers` on Windows. For plain pip, substitute the absolute path of the selected non-venv interpreter if it permits package installation. Verify with the same executable and `-c "import sortedcontainers"`. Check that **Python: Select Interpreter** and the first argument of LLHF's saved Python command point to that environment. Repeat Python detection if you switch interpreters. Adding packages to the same interpreter requires no detection.
+
+**Java.** Place the JAR and any required dependency JARs directly in `lib/java/` under the glob above, or list their exact paths in `java.project.referencedLibraries`. Keep one JUnit console version. Wait for the Java extension to refresh the project. Repeat Java detection after adding, removing or renaming JARs. LLHF expands the list into both the compiler and JUnit classpaths. The optional scripts in `language-examples/tools/` maintain separate classpaths. If you use those tasks, update both compile and launch arguments there too.
+
+**C++.** Edit the workspace copy of `CMakeLists.txt`. For example, add `find_package(fmt CONFIG REQUIRED)` before the test loop and replace the link line inside the loop with the following to make fmt available to every test.
+
+```cmake
+target_link_libraries("${test_target}" PRIVATE GTest::gtest_main fmt::fmt)
+```
+
+If needed, set `fmt_DIR` to the directory containing `fmt-config.cmake` or `fmtConfig.cmake` in the configure preset's `cacheVariables`. Reconfigure and rebuild with the same presets, then refresh TestMate. Repeat LLHF detection only if a saved tool path or preset name changes. Keep the target names stable so LLHF and TestMate continue to find the executables.
+
 ### Step 3. Detect, generate and verify both entry points
 
-1. Save the settings. Run **LLHF: Detect build settings for supported languages**. Inspect **Output → LLHF** for each language you intend to use. Look for a nonempty `perFileTestCmd` in `LLHF.py`, `LLHF.java` or `LLHF.cpp`. Check the interpreter, JDK and JAR, or CMake/CTest paths and three preset names. Correct the owning settings or project files and repeat detection if needed.
+1. Save the settings. Run **LLHF: Detect build settings for supported languages** and select one or more languages. The active file's language is preselected when supported. Inspect **Output → LLHF** for a nonempty `perFileTestCmd` for each selection. Check the interpreter, JDK and JAR, or CMake/CTest paths and three preset names. If prompted, choose **Overwrite** to replace the listed profiles or cancel to leave all settings unchanged. Correct the owning settings or project files and repeat detection if needed.
 2. Save a solution and run **LLHF: Generate test for active file**. Inspect the resulting `test/<stem>_test.<ext>`. Protect hand edits before regenerating. For a setup check without generation, copy a matching solution and test pair from the example below.
 3. Run the language's terminal check above. For C++, configure and build before trying the build task or refreshing discovery. Confirm the output names the intended cases. Zero tests, a successful compile alone or only skipped cases leave setup unverified.
 4. Run **LLHF: Run test for active file** from either member of the pair. Check the commands and case count in **Output → LLHF**. Then refresh **Testing**, open the test file and run one case using its play button. Save a small change and rerun it to verify that the editor uses the latest code.
@@ -160,11 +158,11 @@ The executable behavior comes from [package.json](../package.json), [LLHFExtUI.c
 | Area | Current behavior and workaround |
 |---|---|
 | Activation | LLHF uses the first workspace folder. Open the project root itself. The dataset is loaded on demand. A missing or unusable snapshot requires a network connection for generation. |
-| Settings | There is no contributed LLHF settings schema. Detect probes all languages and replaces each detected `LLHF.py`, `LLHF.java` or `LLHF.cpp` object on disk, even when a runner is incomplete. Back up custom commands. Repeat detection after changing hosts, tools, roots or presets. |
+| Settings | Detect saves only successfully detected languages. Each profile stores `sdkHome` (the Python executable, JDK bin directory or CMake executable). Overwriting replaces the entire `LLHF.py`, `LLHF.java` or `LLHF.cpp` object, including custom commands. Failures leave the previous profile intact. Repeat detection after changing hosts, tools, roots or presets. |
 | Workspace setup | **Add missing support files** copies bundled files only. It does not upgrade existing files, edit language extension settings or install libraries. Merge the editor configuration, presets and tasks manually. The CMake starter works without `llhf-paths.cmake` for the default layout. |
-| Generation and naming | Generation writes directly into an existing test directory and replaces an existing same-name file. It normalizes punctuation differently from the runner, which takes the part before the first dot and strips a trailing `_test`. The emitter always expects `SolutionNNNN`. Use the flat names in Step 1. C++ includes `../src/` literally and Java output is fixed at `_build/java`, so changing `workspaceSubpaths` alone cannot relocate everything. |
-| Execution | **Run test for active file** requires a saved `perFileTestCmd`. For a solution it generates a missing test and reuses an existing one. It runs steps in order until one fails. The package omits the unfinished Run All command. There is no setup checker or general CLI runner. LLHF does not verify nonzero discovery for Python or CTest. |
-| Detection limits | Python emits unittest even when detection selects pytest. Java requires a recognizable standalone console JAR and assumes an unmanaged, unnamed-package project. C++ reads presets directly from `CMakePresets.json` and `CMakeUserPresets.json`, skips included preset files and assumes the target naming above. Check for stale `cmake.defaultConfigurePreset`, `cmake.defaultBuildPreset` and `cmake.defaultTestPreset` values that override automatic selection. |
+| Generation and naming | Generation writes directly into an existing test directory and replaces an existing same-name file. It normalizes punctuation differently from the runner, which takes the part before the first dot and strips a trailing `_test`. The emitter always expects `SolutionNNNN`. Use the flat names in Step 1. C++ includes `../src/` literally and Java output follows `workspaceSubpaths.build`, so changing `workspaceSubpaths` alone cannot relocate everything. |
+| Execution | **Run test for active file** requires a saved `perFileTestCmd`. For a solution it generates a missing test and reuses an existing one. It runs steps in order until one fails. The package omits the unfinished Run All command. There is no setup checker or general CLI runner. Generated CTest commands fail on zero tests. Python discovery can still succeed with zero tests. |
+| Detection limits | Python emits unittest even when detection selects pytest. Java requires a recognizable standalone console JAR and assumes an unmanaged, unnamed-package project. C++ reads presets directly from `CMakePresets.json` and `CMakeUserPresets.json`, rejects included preset files and assumes the target naming above. LLHF uses active CMake Tools presets for this folder and asks CMake to list available presets. Each unselected kind must have one compatible choice. |
 
 For troubleshooting, each saved step has a workspace-relative `cwd`, an `args` array starting with the executable, and optionally an `onlyIfMissing` path relative to the workspace. Only `${qName}` is expanded in arguments and the guard path. The active runner executes these arrays directly. Editing a task label, a descriptive profile field such as `release`, or an old placeholder won't change them. C++ skips configuration when its cache exists. Reconfigure explicitly when inputs change.
 
@@ -190,7 +188,7 @@ Select `/usr/local/bin/python3` on this Mac. The Windows task uses `C:/Python314
 
 ### Java
 
-This workspace has `lib/java/junit-platform-console-standalone-1.13.4.jar` (Jupiter 5.13.4). The [shell](tools/java.sh) and [PowerShell](tools/java.ps1) helpers can download that file if missing. To stay offline, supply it first. Both rebuild `_build/java` from scratch using the JDK on PATH. The saved LLHF commands use JDK 25 and `--release 21`, despite the stale `release: 17` field. The PowerShell helper still uses 17, which rejects the pattern switch in `LLHFJava/ArrayUtils.java`. Use 21 there before relying on its build task.
+This workspace has `lib/java/junit-platform-console-standalone-1.13.4.jar` (Jupiter 5.13.4). The [shell](tools/java.sh) and [PowerShell](tools/java.ps1) helpers can download that file if missing. To stay offline, supply it first. Both rebuild `_build/java` from scratch using the JDK on PATH. The saved LLHF commands use JDK 25 and `--release 21`, despite the stale `release: 17` field. Redetecting on JDK 25 generates `--release 25`. The PowerShell helper still uses 17, which rejects the pattern switch in `LLHFJava/ArrayUtils.java`. Use 21 there before relying on its build task.
 
 On macOS use the build action followed by an explicit scan. The **Java: discover tests** task calls the helper's unfiltered scan and finds zero generated tests. Use the same scan after a corrected Windows build in PowerShell.
 
@@ -201,17 +199,7 @@ java -jar lib/java/junit-platform-console-standalone-1.13.4.jar execute --class-
 
 ### C++
 
-Use the existing [presets](CMakePresets.json) and [folder definitions](llhf-paths.cmake). Verify the GoogleTest checkout and Ninja paths for the chosen host. On Windows the preset pins a user-specific Ninja executable. Adjust `CMAKE_MAKE_PROGRAM` and set `LLHF.cpp.msvcDeveloperEnv` before detection. Both Windows configure presets can match. To disambiguate, set the three keys read by LLHF in that host's User settings.
-
-```json
-{
-  "cmake.defaultConfigurePreset": "cpp",
-  "cmake.defaultBuildPreset": "cpp-debug",
-  "cmake.defaultTestPreset": "cpp-debug"
-}
-```
-
-These are LLHF detection inputs. Select the corresponding presets in CMake Tools as well. For a new project using Step 2, clear any host defaults pointing at this example or change them to `local`, `local-debug` and `local-debug`.
+Use the existing [presets](CMakePresets.json) and [folder definitions](llhf-paths.cmake). Verify the GoogleTest checkout and Ninja paths for the chosen host. On Windows the preset pins a user-specific Ninja executable. Adjust `CMAKE_MAKE_PROGRAM` and set `LLHF.cpp.msvcDeveloperEnv` before detection. Both Windows configure presets can match. Select matching configure, build and test presets in CMake Tools before detection. For example, select `cpp`, `cpp-debug` and `cpp-debug` for Windows Ninja. Repeat detection after switching presets.
 
 | Host | Configure | Build and test | Debug executables | GoogleTest checkout |
 |---|---|---|---|---|

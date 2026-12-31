@@ -3,6 +3,7 @@
     "module": "esnext",
     "target": "ES6",
     "allowImportingTsExtensions": true,
+    "lib": ["ES2021.String"]
   },
   "exclude": ["node_modules"]
 }

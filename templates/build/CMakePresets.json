@@ -1,0 +1,15 @@
+{
+  "version": 6,
+  "configurePresets": [{
+    "name": "local", "generator": "Ninja Multi-Config",
+    "binaryDir": "${sourceDir}/_build/cpp",
+    "cacheVariables": { "CMAKE_EXPORT_COMPILE_COMMANDS": "ON" }
+  }],
+  "buildPresets": [{
+    "name": "local-debug", "configurePreset": "local", "configuration": "Debug"
+  }],
+  "testPresets": [{
+    "name": "local-debug", "configurePreset": "local", "configuration": "Debug",
+    "execution": { "noTestsAction": "error" }, "output": { "outputOnFailure": true }
+  }]
+}

@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import * as path from 'node:path';
 import {TestParseError, logWarning, type ParsedQuestion, type ArgType} from './InputParser.ts'
 

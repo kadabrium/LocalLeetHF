@@ -1,14 +1,13 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { existsSync } from "node:fs";
+import { parse as parse, printParseErrorCode, modify, applyEdits } from "jsonc-parser";
 import { DatasetLoader, kDefaultDownloadOptions } from "./DatasetLoader.ts";
 import { setWarningSink as m_setWarning, logWarning as m_log, parseQuestion } from "./InputParser.ts";
 import { getBySolnFile } from "./SolnFileParser.js";
 import {generateTests} from "./TestGenerator.ts";
-import { existsSync } from "node:fs";
-import { parse as parse, printParseErrorCode, modify, applyEdits } from "jsonc-parser";
-//import { existsSync, writeFileSync } from "node:fs";
-
-
+import { detectPython, detectJava, detectCpp } from "./BuildDetector.ts";
+export { detectPython, detectJava, detectCpp };
 
 export function setWarningSink(output) {
   m_setWarning(output);
@@ -44,7 +43,9 @@ export async function loadSettings(wsPath)/*AllWsSettings*/ {
   if (errors.length)
     throw new Error(`settings.json: ${errors.map(e => `${printParseErrorCode(e.error)} at ${e.offset}`).join(", ")}`);
   // text can be modified in place 
-  return { parsed: settings ?? {}, raw: allWsSettingsText };
+  return { 
+    parsed: settings ?? {}, 
+    raw: allWsSettingsText };
 }
 
 // Templates belong to the installed extension. Workspace copies may be edited.
@@ -61,8 +62,9 @@ export async function installTemplates(templateRoot, wsPath, subpaths, choice) {
   };
 
   if (choice === "cmake") {
-    await writeMissing(path.join(wsPath, "CMakeLists.txt"),
-      await readFile(path.join(templateRoot, "build", "CMakeLists.txt")));
+    for (const name of ["CMakeLists.txt", "CMakePresets.json"]) {
+      await writeMissing(path.join(wsPath, name), await readFile(path.join(templateRoot, "build", name)));
+    }
     return created;
   }
   if (!langs.has(choice)) throw new Error("Unsupported language");
@@ -96,17 +98,20 @@ export async function installTemplates(templateRoot, wsPath, subpaths, choice) {
   return created;
 }
 
-// internal settings (save ui-detected build settings under settings.LLHF.[lang])
-export async function setInternalBuildSettings(wsPath, settings, lang) {
-  if (!langs.has(lang)) {logWarning("Error detecting build settings: Unsupported language"); return;}
-  const {raw} = await loadSettings(wsPath);
-  const edits = modify(raw, ["LLHF", lang], settings, {
-    formattingOptions: {insertSpaces: true, tabSize: 2}
-  });
+// Only write the profiles covered by the user's selection and overwrite decision.
+export async function setInternalBuildSettings(wsPath, profiles, original) {
+  let {raw} = await loadSettings(wsPath);
+  if (raw !== original) throw new Error("Workspace settings changed during detection. Run Detect build settings again.");
+  for (const [lang, settings] of Object.entries(profiles)) {
+    if (!langs.has(lang)) throw new Error("Unsupported language");
+    const edits = modify(raw, ["LLHF", lang], settings, {
+      formattingOptions: {insertSpaces: true, tabSize: 2}
+    });
+    raw = applyEdits(raw, edits);
+  }
   const settingsFile = path.join(wsPath, kSettingsSubpath);
   await mkdir(path.dirname(settingsFile), {recursive: true});
-  await writeFile(settingsFile, applyEdits(raw, edits), "utf8");
-
+  await writeFile(settingsFile, raw, "utf8");
 }
 
 // CMakeLists.txt include()s this from the CMake project dir
@@ -337,36 +342,11 @@ export async function runAllTests(wsPath) {
 // --- build settings: LLHF.<lang> (written by Detect Build) ---
 // Every language has perFileTestCmd: steps { cwd, args, onlyIfMissing? }, run in order with
 // child_process.execFile (executable + args array; no tasks, no shell, no per-OS scripts), stopping at
-// the first failure. A step with onlyIfMissing is skipped when that path exists. Placeholders:
-// ${testFile} ${testStem} ${solnFile} ${testClass}. Python's run-all is ${testFile} = "*test.py".
-// The other fields are what the command was built from, kept for logging and Check Build Setup:
-//   py    home (interpreter; also where cpp looks for pip's cmake)
-//   java  jdkHome, junitConsoleJar, release (17), classpath, outputPath (_build/java)
-//   cpp   cmakePath, ctestPath, sourceDir, configurePreset, buildPreset, testPreset, outputPath
-//         (preset binaryDir), msvcDeveloperEnv
-// Folders are not stored per language: java's -sourcepath and cpp's dirs come from workspaceSubpaths.
-//
-// --- build settings: detection ---
-// Detection rule: take each value from its owner's settings or project files, else PATH/env.
-// python  interpreter: Python extension API (environments.getActiveEnvironmentPath),
-//         python.defaultInterpreterPath, then python3/python on PATH; check the version is >= 3.10
-//         (macOS /usr/bin/python3 is Apple's 3.9). unittest discover -s <test> -p ${testFile}, or pytest
-//         when python.testing.pytestEnabled, in python.testing.cwd.
-// java    JDK: java.jdt.ls.java.home, default entry of java.configuration.runtimes, JAVA_HOME,
-//         /usr/libexec/java_home (macOS), then PATH; must contain javac, not just java. classpath from
-//         java.project.referencedLibraries (globs, ${workspaceFolder} expanded); the
-//         junit-platform-console-standalone jar must be on it (no jar: report, don't download).
-//         javac --release 17 -sourcepath src:test:inc -d _build/java <solution> <test>, then the
-//         console jar with --select-class ${testClass}. Warn when java.project.sourcePaths lacks an
-//         LLHF folder, since the editor's test buttons need it.
-// cpp     cmake/ctest: cmake.cmakePath / cmake.ctestPath, else PATH, else pip's beside the Python
-//         interpreter. Presets from CMakePresets.json + CMakeUserPresets.json: cmake.default*Preset,
-//         else the one preset per kind whose condition passes ("cpp" vs "cpp-mac"). Steps: cmake
-//         --preset (only when binaryDir has no CMakeCache.txt), cmake --build --target llhf_${testStem},
-//         ctest -R ^llhf_${testStem}\. Compiler, generator, ninja and GoogleTest all come from the
-//         presets; their machine paths belong in CMakeUserPresets.json. A non-VS generator with cl on
-//         Windows wraps every step in cmd /c "call <msvcDeveloperEnv> && ..."; without it, no command.
-// Log cwd and resolved tool paths, stream the output, and summarise pass/fail per language.
+// the first failure. onlyIfMissing is workspace-relative. The runner expands ${qName}.
+// sdkHome is the Python executable, the JDK bin directory or the CMake executable.
+// LLHFExtUI reads folder settings and extension selections into the ManualOptions types.
+// BuildDetector validates candidates, applies environment fallbacks and builds the command arrays.
+// A failed detector returns undefined and the UI preserves that language's saved profile.
 //
 // --- detection in CLI mode ---
 // The CLI has no vscode API, so these are not visible to it:

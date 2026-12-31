@@ -2,12 +2,12 @@ const path = require( "path");
 const vscode = require("vscode");
 const fs = require('fs');
 const os = require("os");
-const { exec, execFile } = require("child_process");
+const { execFile } = require("child_process");
 const { promisify } = require("util");
 const execFileAsync = promisify(execFile);
 
 
-// ---------- helpers ----------
+// ------- helpers -------
 
 function trimLanguage(languageId) {
   switch (languageId) {
@@ -37,163 +37,49 @@ function toWsRelative(fullPath, wsPath) {
 
 // ----- build settings detection -----
 
-// Results are summarized in settings.perFileTestCmd, where settings such as lib and source 
-// paths will be already filled (rerun detection to refresh)
-// Only test file names are left parametrized.
+// VS Code supplies configuration and extension selections. BuildDetector owns tool
+// discovery, validation and construction of per-file commands.
 
-const kExeExt = process.platform === "win32" ? ".exe" : "";
-const kHostSystemName = { win32: "Windows", darwin: "Darwin", linux: "Linux" }[process.platform];
-const kBuildRoot = "_build";   
-
-// Reads other extensions' settings / APIs, then PATH/env. Each detector returns
-// { settings, found, warnings }
-// steps run in order, each { cwd (workspace-relative), args (executable
-// first), onlyIfMissing? (run the step only when that workspace-relative path does not exist) }.
-// settings go to LLHF.setBuildSettings, found/warnings to the log.
-// Tool paths are this machine's: shared-drive (per-OS) variants are set by hand for now.
-function findOnPath(...names) {
-  const dirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
-  for (const name of names) {
-    for (const dir of dirs) {
-      const candidate = path.join(dir, name + kExeExt);
-      if (fs.existsSync(candidate)) return candidate;
-    }
-  }
-}
-
-// extract path of tools in vscode workspace cfg
-// a path (absolute or workspace-relative) is checked, a bare name is looked up on PATH
-function resolveTool(value, wsPath, ...fallbackNames) {
-  const v = paramdToFull(value, wsPath);
-  if (v && /[\\/]/.test(v)) {
-    const p = path.resolve(wsPath, v);
-    return fs.existsSync(p) ? p : undefined;
-  }
-  return findOnPath(...[v?.replace(/\.exe$/i, ""), ...fallbackNames].filter(Boolean));
-}
-
-// get terminal output from build tool test runs, eg. java and python -version
-async function toolOutput(exe, args=[]) {
-  try {
-    const { stdout, stderr } = await execFileAsync(exe, args, { timeout: 10000 });
-    return (stdout + stderr).trim();
-  } catch {
-    return undefined;
-  }
-}
-
-// ----- python -----
-
-const kMinPython = [3, 10];     // macOS /usr/bin/python3 is Apple's 3.9
-
-async function detectPython(folder, wsPath, subpaths) {
+/** @returns {Promise<import("./BuildDetector.ts").PyManualOptions>} */
+async function pythonOptions(folder, wsPath, warnings) {
   const cfg = vscode.workspace.getConfiguration("python", folder.uri);
   const pyExt = vscode.extensions.getExtension("ms-python.python");
-
-  const found = [], warnings = [];
-  let interpreter, version;
-  // look in extension env
+  const manualCandidates = [];
   if (pyExt) {
     try {
       const api = pyExt.isActive ? pyExt.exports : await pyExt.activate();
       const active = api.environments.getActiveEnvironmentPath(folder.uri);
-      const env = await api.environments.resolveEnvironment(active);
-
-      interpreter = env?.executable?.uri?.fsPath ?? active.path;
-      if (env?.version?.major != null) version = [env.version.major, env.version.minor];
-
-      found.push(`interpreter from Python extension (${active.id ?? active.path})`);
-    } 
-    catch (err) {
+      if (active?.path) {
+        manualCandidates.push(active.path);
+        const env = await api.environments.resolveEnvironment(active);
+        if (env?.executable?.uri?.fsPath) manualCandidates.unshift(env.executable.uri.fsPath);
+      }
+    } catch (err) {
       warnings.push(`Python extension unavailable: ${err.message}`);
     }
   }
-  // look in vscode workspace globals
-  if (!interpreter) {
-    interpreter = resolveTool(cfg.get("defaultInterpreterPath"), wsPath, "python3", "python");
-    if (interpreter) found.push("interpreter from python.defaultInterpreterPath / PATH");
-  }
-
-  if (!interpreter) {
-    warnings.push("No Python found: set one with 'Python: Select Interpreter' or python.defaultInterpreterPath");
-  } 
-  // look for version from native python command
-  else {
-    if (!version) {
-      const m = (await toolOutput(interpreter, ["--version"]))?.match(/Python (\d+)\.(\d+)/);
-      if (m) version = [Number(m[1]), Number(m[2])];
-    }
-    if (!version) warnings.push(`could not read version of ${interpreter}`);
-    else found.push(`Python ${version.join(".")}`);
-
-    if (version && (version[0] < kMinPython[0] || (version[0] === kMinPython[0] && version[1] < kMinPython[1]))) {
-      warnings.push(`${interpreter} is Python ${version.join(".")}; need >= ${kMinPython.join(".")}`);
-    }
-  }
-
+  // The extension's built-in "python" default must not preempt a workspace venv.
+  const configured = cfg.get("defaultInterpreterPath");
+  if (configured && configured !== "python") manualCandidates.push(paramdToFull(configured, wsPath));
   const framework = cfg.get("testing.pytestEnabled") ? "pytest" : "unittest";
-  if (!cfg.get("testing.pytestEnabled") && !cfg.get("testing.unittestEnabled"))
-    warnings.push("neither python.testing.unittestEnabled nor pytestEnabled is set; using unittest");
-
-  const testCwd = cfg.get("testing.cwd") ? toWsRelative(cfg.get("testing.cwd"), wsPath) : ".";
-
-  // one file: discover only that file under the test root
-  // also runs all tests with ${testFile} = "*test.py"
-  const testDir = path.posix.relative(testCwd, subpaths.test) || ".";
-  const perFileTestCmd = interpreter && [{
-    cwd: testCwd,
-    args: framework === "pytest"
-      ? [interpreter, "-m", "pytest", "-v", `${testDir}/\${qName}_test.py`]
-      : [interpreter, "-m", "unittest", "discover", "-v", "-s", testDir, "-p", "${qName}_test.py"],
-  }];
-
-  // home: the cpp detector uses it to find pip's cmake
-  return {
-    settings: {
-      home: interpreter,
-      perFileTestCmd,
-    },
-    found, warnings
-  };
+  if (framework === "unittest" && !cfg.get("testing.unittestEnabled"))
+    warnings.push("Neither unittest nor pytest is enabled in VS Code. Using unittest.");
+  const cwd = cfg.get("testing.cwd");
+  return { framework, manualCandidates, cwd: cwd ? toWsRelative(cwd, wsPath) : "." };
 }
 
-// ----- java -----
-
-async function detectJava(folder, wsPath, subpaths) {
+/** @returns {Promise<import("./BuildDetector.ts").JavaManualOptions | undefined>} */
+async function javaOptions(folder, wsPath, subpaths, warnings) {
   const cfg = vscode.workspace.getConfiguration("java", folder.uri);
+  const manualCandidates = [
+    cfg.get("configuration.runtimes", []).find(r => r.default)?.path,
+    cfg.get("jdt.ls.java.home")
+  ].filter(Boolean).map(home => path.resolve(wsPath, paramdToFull(home, wsPath)));
 
-  // look for javac in possible jdk home folder patterns
-  // in order; later ones are only probed when earlier ones have no javac
-  const hasJavac = (home) => home && fs.existsSync(path.join(home, "bin", "javac" + kExeExt));
-  const jdkCandidates = [
-    ["java.jdt.ls.java.home", () => paramdToFull(cfg.get("jdt.ls.java.home"), wsPath)],
-    ["java.configuration.runtimes (default)", () => cfg.get("configuration.runtimes", []).find(r => r.default)?.path],
-    ["JAVA_HOME", () => process.env.JAVA_HOME],
-    ["/usr/libexec/java_home", () => process.platform === "darwin" ? toolOutput("/usr/libexec/java_home") : undefined],
-    ["javac on PATH", () => {
-      const javac = findOnPath("javac");
-      return javac && path.dirname(path.dirname(fs.realpathSync(javac)));
-    }],
-  ];
-
-  let jdkHome;
-  const found = [], warnings = [];
-  for (const [source, get] of jdkCandidates) {
-    const home = await get();
-    if (!home) continue;
-    if (hasJavac(home)) {
-      jdkHome = home;
-      found.push(`jdkHome from ${source}`);
-      break;
-    }
-    warnings.push(`${source} = ${home} has no bin/javac (JRE only?)`);
-  }
-  if (!jdkHome) warnings.push("no JDK with javac found");
-
-  // LLHF compiles from workspaceSubpaths; java.project.sourcePaths only matters to the editor
   const srcRoots = [subpaths.src, subpaths.test, subpaths.inc];
   const editorRoots = cfg.get("project.sourcePaths", []).map(p => toWsRelative(p, wsPath));
   const notInEditor = srcRoots.filter(r => !editorRoots.includes(r));
+  // LLHF compiles from workspaceSubpaths; java.project.sourcePaths only matters to the editor
   if (notInEditor.length)
     warnings.push(`java.project.sourcePaths lacks ${notInEditor.join(", ")}: editor test buttons will not resolve`);
 
@@ -216,236 +102,48 @@ async function detectJava(folder, wsPath, subpaths) {
       classpath.add(toWsRelative(uri.fsPath, wsPath));
     }
   }
-  // junit
-  // console launcher 1.x.y ships with Jupiter 5.x.y; from JUnit 6 the versions are unified
-  const junitConsoleJar = [...classpath].find(j => /junit-platform-console-standalone-[\d.]+\.jar$/.test(j));
-  if (junitConsoleJar) {
-    const [, major, rest] = junitConsoleJar.match(/standalone-(\d+)\.([\d.]+)\.jar$/);
-    found.push(`JUnit ${major === "1" ? `5.${rest}` : `${major}.${rest}`} console: ${junitConsoleJar}`);
+
+  const launchers = [...classpath].filter(j => /junit-platform-console-standalone-[\d.]+\.jar$/.test(j));
+  if (launchers.length !== 1) {
+    warnings.push(`Expected one JUnit console standalone JAR in java.project.referencedLibraries, found ${launchers.length}`);
+    return;
   }
-  else {
-    warnings.push("no junit-platform-console-standalone jar in java.project.referencedLibraries");
-  }
-
-  const release = 21; //
-  const outputPath = `${kBuildRoot}/java`;
-  const bin = (tool) => path.join(jdkHome, "bin", tool + kExeExt);
-  // one file: compile the test and its solution (default package, so named explicitly: their file
-  // names need not match the class); LLHF-inc and other sources come in through -sourcepath
-  const perFileTestCmd = jdkHome && junitConsoleJar && [
-    { cwd: ".", args: [bin("javac"), "--release", String(release), "-encoding", "UTF-8",
-        "-cp", [...classpath].join(path.delimiter), "-sourcepath", srcRoots.join(path.delimiter),
-        "-d", outputPath, `${subpaths.src}/\${qName}.java`, `${subpaths.test}/\${qName}_test.java`] },
-    { cwd: ".", args: [bin("java"), "-jar", junitConsoleJar, "execute",
-        "--class-path", [outputPath, ...classpath].join(path.delimiter), "--select-class", "${qName}_test",
-        "--include-engine", "junit-jupiter", "--fail-if-no-tests"] },
-  ];
-
-  return {
-    settings: {
-      jdkHome,
-      junitConsoleJar,
-      release,
-      classpath: [...classpath],
-      outputPath,
-      perFileTestCmd,
-    },
-    found, warnings
-  };
+  return { junitConsoleJar: launchers[0], classpath, manualCandidates };
 }
 
-
-// ----- Cpp -----
-/* { cmakePath,
-      ctestPath, // test runner, googletest path not needed
-      sourceDir
-      configurePreset,
-      buildPreset,
-      testPreset,
-      outputPath,
-      msvcDeveloperEnv, // set by hand in settings.LLHF.cpp for now
-      perFileTestCmd
-    }
- */
-// ---- CMake presets: just enough to pick the preset whose condition passes on this host ----
-function presetField(list, preset, key) {
-  if (preset[key] !== undefined) return preset[key];
-
-  for (const parentName of [preset.inherits ?? []].flat()) {
-    const parent = list.find(p => p.name === parentName);
-    const value = parent && presetField(list, parent, key);
-    if (value !== undefined) return value;
-  }
-}
-
-
-function presetCacheVar(list, preset, name) {
-  const value = preset.cacheVariables?.[name];
-  if (value !== undefined) return typeof value === "object" && value !== null ? value.value : value;
-  // cacheVariables merge through inherits, so look each name up the chain
-  for (const parentName of [preset.inherits ?? []].flat()) {
-    const parent = list.find(p => p.name === parentName);
-    const inherited = parent && presetCacheVar(list, parent, name);
-    if (inherited !== undefined) return inherited;
-  }
-}
-
-function withMsvcEnv(step, envScript) {
-  const quoted = step.args.map(a => `"${a}"`).join(" ");
-  // cmd.exe runs the developer env script and the step in one shell; /s strips the outer quotes
-  return { ...step, args: ["cmd.exe", "/d", "/s", "/c", `"call "${envScript}" && ${quoted}"`] };
-}
-
-function expandPresetMacros(value, preset, sourceDir) {
-  if (typeof value !== "string") return value;
-  const macros = {
-    sourceDir, sourceParentDir: path.dirname(sourceDir), sourceDirName: path.basename(sourceDir),
-    presetName: preset.name, hostSystemName: kHostSystemName, pathListSep: path.delimiter, dollar: "$",
-  };
-  return value
-    .replace(/\$\{(\w+)\}/g, (m, k) => macros[k] ?? m)
-    .replace(/\$p?env\{(\w+)\}/g, (_, k) => process.env[k] ?? "");
-}
-
-function presetCondition(cond, x) {
-  if (cond == null) return true;
-  if (typeof cond === "boolean") return cond;
-  switch (cond.type) {
-    case "const":      return cond.value;
-    case "equals":     return x(cond.lhs) === x(cond.rhs);
-    case "notEquals":  return x(cond.lhs) !== x(cond.rhs);
-    case "inList":     return cond.list.map(x).includes(x(cond.string));
-    case "notInList":  return !cond.list.map(x).includes(x(cond.string));
-    case "matches":    return new RegExp(cond.regex).test(x(cond.string));
-    case "notMatches": return !new RegExp(cond.regex).test(x(cond.string));
-    case "anyOf":      return cond.conditions.some(c => presetCondition(c, x));
-    case "allOf":      return cond.conditions.every(c => presetCondition(c, x));
-    case "not":        return !presetCondition(cond.condition, x);
-    default:           return true;
-  }
-}
-
-async function detectCpp(folder, wsPath, pyInterpreter) {
+/** @returns {Promise<import("./BuildDetector.ts").CppManualOptions>} */
+async function cppOptions(folder, wsPath, pythonInterpreter, savedEnv, warnings) {
   const cfg = vscode.workspace.getConfiguration("cmake", folder.uri);
-  const found = [], warnings = [];
-
-  // cmake: look in vs cfg and pip path
-  let cmakePath = resolveTool(cfg.get("cmakePath"), wsPath, "cmake");
-  if (!cmakePath && pyInterpreter) {
-    // pip-installed cmake lands beside the interpreter (bin/, or Scripts/ on Windows)
-    const pyDir = path.dirname(pyInterpreter);
-    cmakePath = [pyDir, path.join(pyDir, "Scripts")]
-      .map(d => path.join(d, "cmake" + kExeExt)).find(p => fs.existsSync(p));
-  }
-  if (cmakePath) found.push(`cmakePath ${cmakePath}`);
-  else warnings.push("cmake not found (cmake.cmakePath, PATH, Python bin)");
-
-  // ctest: look in vs cfg, cmake and global path
-  let ctestPath = resolveTool(cfg.get("ctestPath"), wsPath);
-  if (!ctestPath && cmakePath) {
-    const inCmake = path.join(path.dirname(cmakePath), "ctest" + kExeExt);
-    if (fs.existsSync(inCmake)) ctestPath = inCmake;
-  }
-  ctestPath ??= findOnPath("ctest");
-  if (!ctestPath) warnings.push("ctest not found (cmake.ctestPath, beside cmake, PATH)");
-
-  const sourceDirSetting = [cfg.get("sourceDirectory") ?? "${workspaceFolder}"].flat()[0];
-  const sourceDir = path.resolve(wsPath, paramdToFull(sourceDirSetting, wsPath));
-
-  const presets = { configurePresets: [], buildPresets: [], testPresets: [] };
-  for (const fileName of ["CMakePresets.json", "CMakeUserPresets.json"]) {
-    const p = path.join(sourceDir, fileName);
-    if (!fs.existsSync(p)) continue;
-    const preset = JSON.parse(fs.readFileSync(p, "utf8"));
-
-    if (preset.include?.length) warnings.push(`${fileName}: "include"-ed preset files are not read`);
-    for (const kind in presets) {
-      presets[kind].push(...(preset[kind] ?? []));
-    }
-    found.push(`presets from ${toWsRelative(p, wsPath)}`);
-  }
-  if (!presets.configurePresets.length)
-    warnings.push(`no configure presets in ${toWsRelative(sourceDir, wsPath)}/CMakePresets.json`);
-  if (cfg.get("useCMakePresets") === "never")
-    warnings.push("cmake.useCMakePresets is \"never\"; LLHF runs through presets regardless");
-
-  //
-  const enabled = (kind, preset) => presetCondition(
-    presetField(presets[kind], preset, "condition"),
-    (s) => expandPresetMacros(s, preset, sourceDir));
-    
-  const pick = (kind, settingKey, filter) => {
-    const fromSetting = cfg.get(settingKey);
-    if (fromSetting) {
-      found.push(`${kind.replace("Presets", "")} preset from cmake.${settingKey}`);
-      return fromSetting;
-    }
-    const matches = presets[kind].filter(p => !p.hidden && filter(p) && enabled(kind, p));
-    if (matches.length === 1) return matches[0].name;
-    if (presets[kind].length)
-      warnings.push(`${matches.length} ${kind} match ${kHostSystemName}` +
-        (matches.length ? ` (${matches.map(p => p.name).join(", ")}); set cmake.${settingKey}` : ""));
+  const sources = [cfg.get("sourceDirectory") ?? "."].flat();
+  if (sources.length > 1) warnings.push("Multiple CMake source directories. Using the first and ignoring active presets.");
+  const env = vscode.workspace.getConfiguration("LLHF", folder.uri).get("cpp.msvcDeveloperEnv") ?? savedEnv;
+  const manual = {
+    sdkHome: paramdToFull(cfg.get("cmakePath"), wsPath),
+    ctestPath: paramdToFull(cfg.get("ctestPath"), wsPath) || undefined,
+    sourceDir: toWsRelative(sources[0] ?? ".", wsPath),
+    msvcDeveloperEnv: paramdToFull(env, wsPath),
+    pythonInterpreter
   };
-  
-  const configurePreset = pick("configurePresets", "defaultConfigurePreset", () => true);
-
-  const forConfigure = (kind) => (p) => presetField(presets[kind], p, "configurePreset") === configurePreset;
-  const buildPreset = pick("buildPresets", "defaultBuildPreset", forConfigure("buildPresets"));
-  const testPreset = pick("testPresets", "defaultTestPreset", forConfigure("testPresets"));
-
-  let outputPath;
-  const chosen = presets.configurePresets.find(p => p.name === configurePreset);
-  const binaryDir = chosen && presetField(presets.configurePresets, chosen, "binaryDir");
-  if (binaryDir) outputPath = toWsRelative(path.resolve(sourceDir, expandPresetMacros(binaryDir, chosen, sourceDir)), wsPath);
-  else if (chosen) warnings.push(`configure preset ${configurePreset} has no binaryDir`);
-
-  // MSVC specific
-  // outside a Visual Studio generator needs the VS developer environment. Manual supply
-  // (vswhere): LLHF.cpp.msvcDeveloperEnv is set by hand to vcvars64.bat or an equivalent .cmd.
-  const msvcDeveloperEnv = vscode.workspace.getConfiguration("LLHF", folder.uri).get("cpp.msvcDeveloperEnv");
-  const useVsDeveloperEnvironment = cfg.get("useVsDeveloperEnvironment");
-  let needsMsvcEnv = false;
-  if (process.platform === "win32" && chosen) {
-    const generator = presetField(presets.configurePresets, chosen, "generator") ?? "";
-    const compiler = presetCacheVar(presets.configurePresets, chosen, "CMAKE_CXX_COMPILER") ?? "";
-    needsMsvcEnv = !generator.startsWith("Visual Studio") && useVsDeveloperEnvironment !== "never"
-      && (/(^|[\\/])cl(\.exe)?$/i.test(compiler) || useVsDeveloperEnvironment === "always");
+  if (cfg.get("useCMakePresets") === "never") {
+    warnings.push("CMake Tools presets are disabled. LLHF still requires presets.");
+    return manual;
   }
-  let msvcEnvMissing = false;
-  if (needsMsvcEnv && !msvcDeveloperEnv) {
-    msvcEnvMissing = true;
-    warnings.push("preset uses MSVC: set LLHF.cpp.msvcDeveloperEnv to vcvars64.bat (or an equivalent .cmd)");
-  } else if (needsMsvcEnv && !fs.existsSync(path.resolve(wsPath, paramdToFull(msvcDeveloperEnv, wsPath)))) {
-    msvcEnvMissing = true;
-    warnings.push(`LLHF.cpp.msvcDeveloperEnv not found: ${msvcDeveloperEnv}`);
+  if (sources.length > 1 || !vscode.extensions.getExtension("ms-vscode.cmake-tools")) return manual;
+
+  // These commands refer to the active project, which can be in another folder.
+  try {
+    const active = await vscode.commands.executeCommand("cmake.activeFolderPath");
+    if (active && path.relative(wsPath, active) === "") {
+      for (const kind of ["Configure", "Build", "Test"]) {
+        const name = await vscode.commands.executeCommand(`cmake.active${kind}PresetName`);
+        if (name && name !== `__default${kind}Preset__`)
+          manual[kind.toLowerCase() + "Preset"] = name;
+      }
+    }
+  } catch (err) {
+    warnings.push(`Could not read active CMake presets: ${err.message}`);
   }
-
-  // one file: targets and test names are llhf_<stem> (LLHF's CMakeLists convention)
-  const cwd = toWsRelative(sourceDir, wsPath);
-  let perFileTestCmd = cmakePath && ctestPath && configurePreset && buildPreset && testPreset 
-    && !msvcEnvMissing && [
-    { cwd, args: [cmakePath, "--preset", configurePreset],
-      onlyIfMissing: outputPath ? `${outputPath}/CMakeCache.txt` : undefined },
-    { cwd, args: [cmakePath, "--build", "--preset", buildPreset, "--target", "llhf_${qName}_test"] },
-    { cwd, args: [ctestPath, "--preset", testPreset, "-R", "^llhf_${qName}_test\\."] },
-  ];
-  if (perFileTestCmd && needsMsvcEnv)
-    perFileTestCmd = perFileTestCmd.map(step => withMsvcEnv(step, path.resolve(wsPath, paramdToFull(msvcDeveloperEnv, wsPath))));
-
-  return {
-    settings: {
-      cmakePath,
-      ctestPath,
-      sourceDir: cwd,
-      configurePreset,
-      buildPreset,
-      testPreset,
-      outputPath,
-      msvcDeveloperEnv,
-      perFileTestCmd,
-    },
-    found, warnings
-  };
+  return manual;
 }
 
 
@@ -465,6 +163,7 @@ async function activate(context) {
   }
   const workspacePath = folder.uri.fsPath;
   const templateRoot = vscode.Uri.joinPath(context.extensionUri, "templates").fsPath;
+  
   const readSettings = async () => {
     const {parsed} = await LLHF.loadSettings(workspacePath);
     const saved = parsed.LLHF ?? {};
@@ -489,12 +188,15 @@ async function activate(context) {
     return loaderPromise;
   }
 
+
+  // ------- Public UI methods -------
+
   context.subscriptions.push(vscode.commands.registerCommand("LLHF.reloadInc", async () => {
     const item = await vscode.window.showQuickPick([
       {label: "Python support and test bootstrap", id: "py"},
       {label: "Java support", id: "java"},
       {label: "C++ support", id: "cpp"},
-      {label: "CMakeLists.txt for GoogleTest", id: "cmake"}
+      {label: "CMake starter files for GoogleTest", id: "cmake"}
     ], {placeHolder: "Add missing files only. Existing files will be preserved."});
     if (!item) return;
     const settings = await readSettings();
@@ -530,7 +232,6 @@ async function activate(context) {
     }
   });
   context.subscriptions.push(testByFile);
-
 
   let testByNumber = vscode.commands.registerCommand("LLHF.getTestByNumber", async () => {
     const currSettings = await readSettings();
@@ -579,31 +280,76 @@ async function activate(context) {
 
 
   let detectBuild = vscode.commands.registerCommand("LLHF.detectBuild", async () => {
+    const active = trimLanguage(vscode.window.activeTextEditor?.document.languageId);
+    const languages = [
+      { id: "py", label: "Python" },
+      { id: "java", label: "Java" },
+      { id: "cpp", label: "C++" },
+    ];
+    const selected = await vscode.window.showQuickPick(
+      languages.map(item => ({ ...item, picked: item.id === active })),
+      { title: "LLHF: Detect build settings", canPickMany: true, placeHolder: "Select one or more languages" }
+    );
+    if (!selected?.length) return;
+
+    const { parsed, raw } = await LLHF.loadSettings(workspacePath);
+    const saved = parsed.LLHF ?? {};
+    const subpaths = { ...LLHF.defaultSettings.workspaceSubpaths, ...saved.workspaceSubpaths };
     const detected = {};
-    const subpaths = (await readSettings()).workspaceSubpaths;
     const detectors = {
-      py: () => detectPython(folder, workspacePath, subpaths),
-      java: () => detectJava(folder, workspacePath, subpaths),
-      cpp: () => detectCpp(folder, workspacePath, detected.py?.settings.home),
+      py: async warnings => LLHF.detectPython(workspacePath, subpaths, warnings,
+        await pythonOptions(folder, workspacePath, warnings)),
+      java: async warnings => {
+        const manual = await javaOptions(folder, workspacePath, subpaths, warnings);
+        if (manual) return LLHF.detectJava(subpaths, warnings, manual);
+      },
+      cpp: async warnings => LLHF.detectCpp(workspacePath, warnings,
+        await cppOptions(folder, workspacePath, detected.py?.sdkHome ?? saved.py?.sdkHome ?? saved.py?.home,
+          saved.cpp?.msvcDeveloperEnv, warnings)),
     };
     let nWarnings = 0;
-    for (let [lang, detector] of Object.entries(detectors)) {
+    // Check Python first when selected, since pip may supply CMake beside it.
+    for (const [lang, detector] of Object.entries(detectors)) {
+      if (!selected.some(item => item.id === lang)) continue;
+      const warnings = [];
       try {
-        const { settings, found, warnings } = detected[lang] = await detector();
-        found.forEach(line => out.appendLine(`[${lang}] ${line}`));
-        warnings.forEach(line => out.appendLine(`[${lang}] warning: ${line}`));
-        out.appendLine(`[${lang}] ${JSON.stringify(settings, null, 2)}`);
-        nWarnings += warnings.length;
-        await LLHF.setInternalBuildSettings(workspacePath, settings, lang);
-      } 
-      catch (err) {
-        nWarnings++;
-        out.appendLine(`[${lang}] detection failed: ${err.stack ?? err}`);
+        const settings = await detector(warnings);
+        if (settings) {
+          detected[lang] = settings;
+          out.appendLine(`[${lang}] ${JSON.stringify(settings, null, 2)}`);
+        }
+      } catch (err) {
+        warnings.push(`Detection failed: ${err.message}`);
       }
+      warnings.forEach(line => out.appendLine(`[${lang}] warning: ${line}`));
+      nWarnings += warnings.length;
     }
     out.show(true);
+    const results = selected.filter(item => detected[item.id]);
+    if (!results.length) {
+      vscode.window.showErrorMessage("LLHF: detection failed. See LLHF Output for details.");
+      return;
+    }
+    const existing = results.filter(item => Object.hasOwn(saved, item.id));
+    if (existing.length) {
+      const names = existing.map(item => item.label).join(", ");
+      const detail = [
+        "LLHF will replace these language profiles in .vscode/settings.json, including any custom commands.",
+        "Cancel to leave all settings unchanged.",
+      ].join("\n");
+      const answer = await vscode.window.showWarningMessage(
+        `Overwrite saved build settings for ${names}?`, { modal: true, detail }, "Overwrite"
+      );
+      if (answer !== "Overwrite") return;
+    }
+    try {
+      await LLHF.setInternalBuildSettings(workspacePath, detected, raw);
+    } catch (err) {
+      vscode.window.showErrorMessage(`LLHF: could not save build settings. ${err.message}`);
+      return;
+    }
     vscode.window.showInformationMessage(
-      `LLHF: build settings detected for ${Object.keys(detected).join(", ") || "no language"}` +
+      `LLHF: saved build settings for ${results.map(item => item.label).join(", ")}` +
       (nWarnings ? `; ${nWarnings} warning(s) in the LLHF output` : ""));
   });
   context.subscriptions.push(detectBuild);

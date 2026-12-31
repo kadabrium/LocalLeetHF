@@ -4,7 +4,6 @@ project(LLHFTests LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Set LLHF_GTEST_SOURCE_DIR for a checkout or GTest_DIR for an installed package.
 set(LLHF_GTEST_SOURCE_DIR "" CACHE PATH "GoogleTest source checkout")
@@ -18,9 +17,6 @@ else()
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/llhf-paths.cmake" OPTIONAL)
-if(NOT DEFINED LLHF_SRC_DIR)
-    set(LLHF_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
-endif()
 if(NOT DEFINED LLHF_TEST_DIR)
     set(LLHF_TEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/test")
 endif()
@@ -28,6 +24,7 @@ if(NOT DEFINED LLHF_INC_DIR)
     set(LLHF_INC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/LLHF-inc")
 endif()
 
+# Add any extra find_package() calls here and link their imported targets below.
 enable_testing()
 include(GoogleTest)
 file(GLOB LLHF_CPP_TESTS CONFIGURE_DEPENDS "${LLHF_TEST_DIR}/*_test.cpp")
